@@ -1,0 +1,113 @@
+name: signoff
+
+x-backend: &backend
+  build: ./backend
+  image: signoff-backend
+  restart: unless-stopped
+  environment: &env
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    DATABASE_URL: postgresql+psycopg://signoff:${POSTGRES_PASSWORD:-signoff}@postgres:5432/signoff
+    REDIS_URL: redis://redis:6379/0
+    APP_URL: ${APP_URL:-http://localhost:3000}
+    JWT_SECRET: ${JWT_SECRET:-}
+    REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-false}
+    LLM_PROVIDER: ${LLM_PROVIDER:-demo}
+    LLM_BASE_URL: ${LLM_BASE_URL:-}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    MODEL_PRICING: ${MODEL_PRICING:-}
+    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+    SEARCH_PROVIDER: ${SEARCH_PROVIDER:-wikipedia}
+    TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    SMTP_HOST: ${SMTP_HOST:-mailpit}
+    SMTP_PORT: ${SMTP_PORT:-1025}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+    EMAIL_FROM: ${EMAIL_FROM:-signoff@example.com}
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: signoff
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-signoff}
+      POSTGRES_DB: signoff
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U signoff -d signoff"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.setup_checkpoints"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/readyz')"]
+      interval: 5s
+      retries: 20
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.worker:celery_app", "worker", "--concurrency", "4"]
+    stop_grace_period: 60s
+
+  # Exactly one scheduler. It only triggers the sweeper, which is safe to run twice.
+  scheduler:
+    <<: *backend
+    command: ["celery", "-A", "app.worker:celery_app", "beat", "--schedule", "/tmp/celerybeat"]
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["3000:80"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  # Catches all outgoing email in development: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports: ["127.0.0.1:8025:8025"]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    volumes: ["./infrastructure/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [monitoring]
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - ./infrastructure/grafana/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./infrastructure/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./infrastructure/grafana/signoff.json:/var/lib/grafana/dashboards/signoff.json:ro
+
+volumes:
+  postgres:
+  redis:

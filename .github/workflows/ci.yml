@@ -1,0 +1,58 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_USER: signoff, POSTGRES_PASSWORD: signoff, POSTGRES_DB: signoff_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U signoff" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql+psycopg://signoff:signoff@localhost:5432/signoff_test
+      REDIS_URL: redis://localhost:6379/9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: alembic upgrade head && alembic downgrade base && alembic upgrade head
+      - run: python -m app.setup_checkpoints
+      - run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
+
+  end-to-end:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build -d --wait web worker
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install && npx playwright install --with-deps chromium && npm run test:e2e
+        working-directory: frontend
+      - if: failure()
+        run: docker compose logs api worker

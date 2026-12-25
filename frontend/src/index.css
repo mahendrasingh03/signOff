@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #eef2f7;
+  --color-panel: #ffffff;
+  --color-ink: #12233f;
+  --color-muted: #55647c;
+  --color-line: #d3dce8;
+  --color-route: #1d5fc4;
+  --color-route-soft: #e3ecfa;
+  --color-ok: #17784f;
+  --color-ok-soft: #dff1e8;
+  --color-fail: #b8322a;
+  --color-fail-soft: #fae5e3;
+  /* Amber means one thing everywhere: a person is needed. */
+  --color-hold: #f0a81c;
+  --color-hold-soft: #fdf1d6;
+  --color-hold-ink: #6f4a00;
+  --font-sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", Roboto, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-paper text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-route);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes working {
+  50% {
+    opacity: 0.55;
+  }
+}
+.working {
+  animation: working 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .working {
+    animation: none;
+  }
+}
+
+.react-flow__handle {
+  width: 11px;
+  height: 11px;
+  background: var(--color-route);
+  border: 2px solid #fff;
+}
